@@ -1,0 +1,53 @@
+{
+  "id": "<%= id %>",
+  "title": "Handy Dandy Conjur",
+  "version": "<%= version %>",
+  "description": "OpenRouter-first PF2E generation, remix, and image tools for the Handy Dandy module family.",
+  "authors": [
+    {
+      "name": "Memely",
+      "discord": "memely"
+    }
+  ],
+  "compatibility": {
+    "minimum": "13",
+    "verified": "13"
+  },
+  "url": "https://github.com/MemelyPepeartly/handy-dandy-conjur",
+  "manifest": "https://github.com/MemelyPepeartly/handy-dandy-conjur/releases/download/latest/module.json",
+  "download": "https://github.com/MemelyPepeartly/handy-dandy-conjur/releases/download/latest/module.zip",
+  "bugs": "",
+  "socket": true,
+  "esmodules": ["<%= id %>.js"],
+  "styles": [
+    "styles/base.css",
+    "styles/prompt-workbench.css",
+    "styles/rule-element-generator.css"
+  ],
+  "languages": [],
+  "packs": [],
+  "relationships": {
+    "requires": [
+      {
+        "id": "handy-dandy-core",
+        "type": "module",
+        "compatibility": {
+          "minimum": "1.17.6",
+          "verified": "1.17.6"
+        },
+        "manifest": "https://github.com/MemelyPepeartly/handy-dandy-core/releases/download/latest/module.json"
+      }
+    ],
+    "systems": [
+      {
+        "id": "pf2e",
+        "type": "system",
+        "manifest": "https://github.com/foundryvtt/pf2e/releases/download/latest/system.json",
+        "compatibility": {
+          "minimum": "5.12.0",
+          "verified": "5.12.0"
+        }
+      }
+    ]
+  }
+}
