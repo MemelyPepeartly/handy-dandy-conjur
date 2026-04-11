@@ -95,6 +95,8 @@ interface HandyDandyCoreApi {
   registerTool: (tool: HandyDandyToolRegistration) => void;
 }
 
+let setupCompletion = Promise.resolve();
+
 declare global {
   interface Game {
     handyDandy?: {
@@ -262,9 +264,8 @@ Hooks.once("init", async () => {
   });
 });
 
-Hooks.once("setup", async () => {
+Hooks.once("setup", () => {
   const namespace = requireHandyDandyCore();
-  await migrateLegacySettings();
 
   const generation = {
     generateAction: bindGenerator(generateAction),
@@ -296,13 +297,17 @@ Hooks.once("setup", async () => {
   };
 
   registerCoreTools(namespace.core);
+
+  setupCompletion = migrateLegacySettings();
 });
 
 Hooks.once("ready", () => {
-  initializeOpenRouterClientFromSettings();
-  if (game.handyDandy?.openRouterClient) {
-    console.log(`${CONSTANTS.MODULE_NAME} | OpenRouter client initialised`);
-  } else {
-    console.log(`${CONSTANTS.MODULE_NAME} | OpenRouter client not configured for this user`);
-  }
+  void setupCompletion.finally(() => {
+    initializeOpenRouterClientFromSettings();
+    if (game.handyDandy?.openRouterClient) {
+      console.log(`${CONSTANTS.MODULE_NAME} | OpenRouter client initialised`);
+    } else {
+      console.log(`${CONSTANTS.MODULE_NAME} | OpenRouter client not configured for this user`);
+    }
+  });
 });
