@@ -12,6 +12,7 @@ const RULE_CONTAINER_FLAG = "npcRuleElementContainer" as const;
 const RULE_CONTAINER_NAME = "Handy Dandy: NPC Rule Elements" as const;
 const RULE_CONTAINER_SLUG = "handy-dandy-npc-rule-elements" as const;
 const GLOBAL_RULE_TARGET_KEY = "__handy_dandy_npc_global_rules__" as const;
+const LEGACY_MODULE_ID = "handy-dandy" as const;
 
 type RuleElementData = Record<string, unknown>;
 type RuleElementTarget = {
@@ -112,6 +113,19 @@ function extractRuleElementsFromItem(item: Item): RuleElementData[] {
   return extractRulesFromUnknown(source.system?.rules);
 }
 
+function hasLegacyRuleContainerFlag(item: Item): boolean {
+  const flags = (item.toObject() as { flags?: Record<string, unknown> }).flags;
+  const legacyFlags = flags?.[LEGACY_MODULE_ID];
+  return legacyFlags && typeof legacyFlags === "object"
+    ? (legacyFlags as Record<string, unknown>)[RULE_CONTAINER_FLAG] === true
+    : false;
+}
+
+function isRuleContainerFlagged(item: Item): boolean {
+  return item.getFlag(CONSTANTS.MODULE_ID as never, RULE_CONTAINER_FLAG as never) === true
+    || hasLegacyRuleContainerFlag(item);
+}
+
 function findRuleContainer(actor: Actor): Item | null {
   const items = Array.from(actor.items.values()) as Item[];
 
@@ -119,7 +133,7 @@ function findRuleContainer(actor: Actor): Item | null {
     if (String(item.type) !== "effect") {
       return false;
     }
-    return item.getFlag(CONSTANTS.MODULE_ID as never, RULE_CONTAINER_FLAG as never) === true || item.getFlag("handy-dandy" as never, RULE_CONTAINER_FLAG as never) === true;
+    return isRuleContainerFlagged(item);
   });
   if (byFlag instanceof Item) {
     return byFlag;
@@ -144,7 +158,7 @@ function findRuleContainer(actor: Actor): Item | null {
 async function ensureRuleContainer(actor: Actor): Promise<Item> {
   const existing = findRuleContainer(actor);
   if (existing) {
-    const flagged = existing.getFlag(CONSTANTS.MODULE_ID as never, RULE_CONTAINER_FLAG as never) === true || existing.getFlag("handy-dandy" as never, RULE_CONTAINER_FLAG as never) === true;
+    const flagged = isRuleContainerFlagged(existing);
     if (!flagged) {
       await existing.setFlag(CONSTANTS.MODULE_ID as never, RULE_CONTAINER_FLAG as never, true as never);
     }

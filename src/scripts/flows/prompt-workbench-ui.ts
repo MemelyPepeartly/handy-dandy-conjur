@@ -33,6 +33,7 @@ interface WorkbenchHistoryEntry {
 
 const WORKBENCH_HISTORY_LIMIT = 12;
 const WORKBENCH_HISTORY_FLAG_KEY = "workbenchHistory" as const;
+const LEGACY_MODULE_ID = "handy-dandy" as const;
 const PROMPT_WORKBENCH_LOADING_TEMPLATE = `${CONSTANTS.TEMPLATE_PATH}/prompt-workbench-loading.hbs`;
 const PROMPT_WORKBENCH_GENERATION_SETUP_TEMPLATE = `${CONSTANTS.TEMPLATE_PATH}/prompt-workbench-generation-setup.hbs`;
 const PROMPT_WORKBENCH_HISTORY_LIST_TEMPLATE = `${CONSTANTS.TEMPLATE_PATH}/prompt-workbench-history-list.hbs`;
@@ -735,6 +736,14 @@ function initialiseWorkbenchHistory(): void {
   applyStoredWorkbenchHistory(storedValue);
 }
 
+function getLegacyWorkbenchHistoryFlag(user: User): unknown {
+  const flags = (user.toObject() as { flags?: Record<string, unknown> }).flags;
+  const legacyFlags = flags?.[LEGACY_MODULE_ID];
+  return legacyFlags && typeof legacyFlags === "object"
+    ? (legacyFlags as Record<string, unknown>)[WORKBENCH_HISTORY_FLAG_KEY]
+    : undefined;
+}
+
 function getWorkbenchHistoryFlag(): unknown {
   const user = game.user;
   if (!user) {
@@ -742,7 +751,12 @@ function getWorkbenchHistoryFlag(): unknown {
   }
 
   try {
-    return user.getFlag(CONSTANTS.MODULE_ID, WORKBENCH_HISTORY_FLAG_KEY) ?? [];
+    const currentValue = user.getFlag(CONSTANTS.MODULE_ID, WORKBENCH_HISTORY_FLAG_KEY);
+    if (currentValue !== undefined && currentValue !== null) {
+      return currentValue;
+    }
+
+    return getLegacyWorkbenchHistoryFlag(user) ?? [];
   } catch (error) {
     console.warn(`${CONSTANTS.MODULE_NAME} | Failed to load prompt workbench history`, error);
     return [];

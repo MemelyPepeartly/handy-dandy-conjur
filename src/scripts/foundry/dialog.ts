@@ -52,6 +52,12 @@ type ContentWindowOptions = {
   content?: string;
 };
 
+const NULL_DIALOG_RESULT = "__handyDandyDialogNullResult__" as const;
+
+type NullDialogResult = {
+  [NULL_DIALOG_RESULT]: true;
+};
+
 class ContentWindow extends foundry.applications.api.ApplicationV2 {
   static override DEFAULT_OPTIONS = {
     id: "handy-dandy-content-window-{id}",
@@ -128,6 +134,25 @@ function buildPositionOptions(
   return typeof width === "number" ? { width } : undefined;
 }
 
+function wrapDialogResult<TResult>(value: TResult | null | false | undefined): TResult | NullDialogResult | false | undefined {
+  if (value === null) {
+    return { [NULL_DIALOG_RESULT]: true };
+  }
+
+  return value;
+}
+
+function unwrapDialogResult<TResult>(
+  value: TResult | NullDialogResult | null | undefined,
+  closeResult: TResult | null,
+): TResult | null {
+  if (value && typeof value === "object" && NULL_DIALOG_RESULT in value) {
+    return closeResult;
+  }
+
+  return value ?? closeResult;
+}
+
 export async function waitForDialog<TResult>(
   options: WaitForDialogOptions<TResult>,
 ): Promise<TResult | null> {
@@ -149,7 +174,7 @@ export async function waitForDialog<TResult>(
         event,
         target,
         dialog,
-      ): Promise<TResult | null | false | undefined> => {
+      ): Promise<TResult | NullDialogResult | false | undefined> => {
         const root = target.closest<HTMLElement>(".window-app, dialog")
           ?? (() => {
             try {
@@ -159,22 +184,23 @@ export async function waitForDialog<TResult>(
             }
           })();
         const form = target.form ?? root.querySelector("form");
-        return await button.callback?.({
+        const callbackResult = await button.callback?.({
           root,
           form: form instanceof HTMLFormElement ? form : null,
           button: target,
           dialog,
           event,
         });
+        return wrapDialogResult(callbackResult);
       },
     })),
     rejectClose: false,
     render: (_event, dialogOrRoot) => {
       options.render?.(resolveDialogRoot(dialogOrRoot));
     },
-  }) as TResult | null;
+  }) as TResult | NullDialogResult | null;
 
-  return result ?? closeResult;
+  return unwrapDialogResult(result, closeResult);
 }
 
 export async function openDialog(options: OpenDialogOptions): Promise<OpenDialogHandle> {
