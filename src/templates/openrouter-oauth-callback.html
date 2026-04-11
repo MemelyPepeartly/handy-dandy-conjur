@@ -24,7 +24,10 @@
     <p id="status">Completing OpenRouter login. You can close this window in a moment.</p>
     <script>
       (() => {
-        const RESULT_KEY = "handy-dandy:openrouter-oauth-result";
+        const RESULT_KEYS = [
+          "handy-dandy-conjur:openrouter-oauth-result",
+          "handy-dandy:openrouter-oauth-result",
+        ];
 
         const params = new URLSearchParams(window.location.search);
         const payload = {
@@ -35,7 +38,10 @@
         };
 
         try {
-          window.localStorage.setItem(RESULT_KEY, JSON.stringify(payload));
+          const encodedPayload = JSON.stringify(payload);
+          for (const key of RESULT_KEYS) {
+            window.localStorage.setItem(key, encodedPayload);
+          }
         } catch {
           // no-op
         }
