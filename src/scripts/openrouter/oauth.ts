@@ -5,6 +5,7 @@ const OPENROUTER_EXCHANGE_URL = "https://openrouter.ai/api/v1/auth/keys";
 const OAUTH_TIMEOUT_MS = 3 * 60 * 1000;
 const OAUTH_POLL_MS = 250;
 const BROWSER_RESULT_STORAGE_KEY = `${CONSTANTS.MODULE_ID}:openrouter-oauth-result`;
+const LEGACY_BROWSER_RESULT_STORAGE_KEY = "handy-dandy:openrouter-oauth-result";
 const DESKTOP_CALLBACK_PORT = 3000;
 const DESKTOP_CALLBACK_PRIMARY_PATH = "/";
 const DESKTOP_CALLBACK_LEGACY_PATH = "/handy-dandy-openrouter-callback";
@@ -91,7 +92,9 @@ function normalizeCallbackPayload(payload: unknown): OAuthCallbackPayload | null
 
 function readBrowserPayload(): OAuthCallbackPayload | null {
   try {
-    const raw = window.localStorage.getItem(BROWSER_RESULT_STORAGE_KEY);
+    const raw =
+      window.localStorage.getItem(BROWSER_RESULT_STORAGE_KEY) ??
+      window.localStorage.getItem(LEGACY_BROWSER_RESULT_STORAGE_KEY);
     if (!raw) {
       return null;
     }
@@ -104,6 +107,7 @@ function readBrowserPayload(): OAuthCallbackPayload | null {
 function clearBrowserPayload(): void {
   try {
     window.localStorage.removeItem(BROWSER_RESULT_STORAGE_KEY);
+    window.localStorage.removeItem(LEGACY_BROWSER_RESULT_STORAGE_KEY);
   } catch {
     // no-op
   }
@@ -475,7 +479,10 @@ async function waitForBrowserPayload(expectedState: string, popup: Window | null
     };
 
     const onStorage = (event: StorageEvent) => {
-      if (event.key !== BROWSER_RESULT_STORAGE_KEY || !event.newValue) {
+      if (
+        (event.key !== BROWSER_RESULT_STORAGE_KEY && event.key !== LEGACY_BROWSER_RESULT_STORAGE_KEY) ||
+        !event.newValue
+      ) {
         return;
       }
       try {
