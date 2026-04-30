@@ -1,97 +1,153 @@
 <form class="handy-dandy-rulegen-form">
-  <section class="handy-dandy-rulegen-setup">
-    <h3><i class="fas fa-plug"></i> OpenRouter Setup</h3>
-    <p class="notes">
+  <fieldset class="handy-dandy-rulegen-section">
+    <legend>OpenRouter Setup</legend>
+    <div class="handy-dandy-rulegen-setup-grid">
+      <div class="handy-dandy-rulegen-setup-card">
+        <span class="handy-dandy-rulegen-setup-label">Status</span>
+        <span class="handy-dandy-rulegen-setup-value {{#if connected}}is-connected{{else}}is-disconnected{{/if}}">
+          {{#if connected}}Connected{{else}}Not Connected{{/if}}
+        </span>
+      </div>
+      <div class="handy-dandy-rulegen-setup-card">
+        <span class="handy-dandy-rulegen-setup-label">Model</span>
+        <span class="handy-dandy-rulegen-setup-value">{{#if connected}}{{textModel}}{{else}}Configure in Module Settings{{/if}}</span>
+      </div>
+      <div class="handy-dandy-rulegen-setup-card">
+        <span class="handy-dandy-rulegen-setup-label">Sampling</span>
+        <span class="handy-dandy-rulegen-setup-value">
+          {{#if connected}}temperature {{temperature}}, top-p {{topP}}{{else}}Unavailable until connected{{/if}}
+        </span>
+      </div>
+    </div>
+    <p class="handy-dandy-rulegen-note">
       {{#if connected}}
-        Connected. Using <strong>{{textModel}}</strong> (temperature {{temperature}}, top-p {{topP}}).
+        The generator will use your current OpenRouter model and sampling settings.
       {{else}}
-        Not connected. Configure OpenRouter in module settings before generating.
+        Configure OpenRouter in module settings before generating rule elements.
       {{/if}}
     </p>
-  </section>
+  </fieldset>
 
-  <div class="form-group">
-    <label for="handy-dandy-rulegen-objective">Rule Behavior Request</label>
-    <textarea
-      id="handy-dandy-rulegen-objective"
-      name="objective"
-      rows="7"
-      placeholder="Describe the mechanic to implement, including triggers, selectors, bonus types, and conditions."
-      required
-    ></textarea>
-    <p class="notes">Be specific about selectors (like <code>ac</code>, <code>attack-roll</code>) and bonus types.</p>
-  </div>
+  <fieldset class="handy-dandy-rulegen-section">
+    <legend>Rule Behavior Request</legend>
+    <div class="handy-dandy-rulegen-objective-layout">
+      <div class="handy-dandy-rulegen-control">
+        <label for="handy-dandy-rulegen-objective">Objective</label>
+        <textarea
+          id="handy-dandy-rulegen-objective"
+          name="objective"
+          rows="8"
+          placeholder="Example: Add a +1 status bonus to AC while the effect is active, but only against reactions triggered by movement."
+          required
+        ></textarea>
+        <p class="handy-dandy-rulegen-note">
+          Describe what the mechanic does, when it applies, and whether it should be passive, toggled, temporary, or item-bound.
+        </p>
+      </div>
 
-  <div class="handy-dandy-rulegen-grid">
-    <div class="form-group">
-      <label for="handy-dandy-rulegen-target-item-type">Target Item/Effect Type (optional)</label>
+      <aside class="handy-dandy-rulegen-guidance">
+        <h4>Useful details</h4>
+        <ul class="handy-dandy-rulegen-guidance-list">
+          <li>Selectors such as <code>ac</code>, <code>attack-roll</code>, or a strike slug</li>
+          <li>Bonus type, value source, predicates, and roll options</li>
+          <li>Whether the rule belongs on an item, effect, feat, or action</li>
+        </ul>
+      </aside>
+    </div>
+  </fieldset>
+
+  <fieldset class="handy-dandy-rulegen-section">
+    <legend>Generation Scope</legend>
+    <div class="handy-dandy-rulegen-fields">
+      <label class="handy-dandy-rulegen-control">
+        <span>Target Item or Effect Type</span>
+        <input
+          id="handy-dandy-rulegen-target-item-type"
+          type="text"
+          name="targetItemType"
+          placeholder="effect, feat, action, weapon, armor"
+        />
+        <p class="handy-dandy-rulegen-note">Optional. Helps target the right PF2E document shape.</p>
+      </label>
+
+      <label class="handy-dandy-rulegen-control">
+        <span>Desired Rule Count</span>
+        <input
+          id="handy-dandy-rulegen-desired-count"
+          type="number"
+          name="desiredRuleCount"
+          min="1"
+          max="20"
+          step="1"
+          placeholder="1"
+        />
+        <p class="handy-dandy-rulegen-note">Optional. Use this when you want a tight single-rule result or a small bundle.</p>
+      </label>
+
+      <label class="handy-dandy-rulegen-control">
+        <span>Seed</span>
+        <input
+          id="handy-dandy-rulegen-seed"
+          type="number"
+          name="seed"
+          step="1"
+          value="{{defaultSeed}}"
+        />
+        <p class="handy-dandy-rulegen-note">Optional. Keep the default if you want repeatable results across retries.</p>
+      </label>
+    </div>
+  </fieldset>
+
+  <fieldset class="handy-dandy-rulegen-section">
+    <legend>Preferred Rule Element Keys</legend>
+    <label class="handy-dandy-rulegen-control">
+      <span>Preferred Keys</span>
       <input
-        id="handy-dandy-rulegen-target-item-type"
+        id="handy-dandy-rulegen-preferred-keys"
         type="text"
-        name="targetItemType"
-        placeholder="effect, feat, action, weapon, armor..."
+        name="preferredRuleKeys"
+        placeholder="FlatModifier, AdjustModifier, RollOption"
       />
-    </div>
+      <p class="handy-dandy-rulegen-note">Comma-separated. Leave blank to allow any valid PF2E rule element key.</p>
+    </label>
+  </fieldset>
 
-    <div class="form-group">
-      <label for="handy-dandy-rulegen-desired-count">Desired Rule Count (optional)</label>
-      <input
-        id="handy-dandy-rulegen-desired-count"
-        type="number"
-        name="desiredRuleCount"
-        min="1"
-        max="20"
-        step="1"
-        placeholder="1"
-      />
-    </div>
+  <fieldset class="handy-dandy-rulegen-section">
+    <legend>Existing system.rules JSON</legend>
+    <label class="handy-dandy-rulegen-control">
+      <span>Context JSON</span>
+      <textarea
+        id="handy-dandy-rulegen-context-json"
+        name="contextJson"
+        rows="9"
+        placeholder='[{"key":"FlatModifier","selector":"ac","type":"status","value":1}]'
+      ></textarea>
+      <p class="handy-dandy-rulegen-note">Optional. Must be valid JSON if provided.</p>
+    </label>
+  </fieldset>
 
-    <div class="form-group">
-      <label for="handy-dandy-rulegen-seed">Seed (optional)</label>
-      <input
-        id="handy-dandy-rulegen-seed"
-        type="number"
-        name="seed"
-        step="1"
-        value="{{defaultSeed}}"
-      />
-    </div>
-  </div>
+  <fieldset class="handy-dandy-rulegen-section">
+    <legend>Extra Constraints</legend>
+    <label class="handy-dandy-rulegen-control">
+      <span>Constraints</span>
+      <textarea
+        id="handy-dandy-rulegen-constraints"
+        name="constraints"
+        rows="4"
+        placeholder="Example: Avoid temporary effects, prefer a reusable slug, and only apply while wielding the item."
+      ></textarea>
+      <p class="handy-dandy-rulegen-note">Use this for implementation boundaries, predicate requirements, or slug conventions.</p>
+    </label>
+  </fieldset>
 
-  <div class="form-group">
-    <label for="handy-dandy-rulegen-preferred-keys">Preferred Rule Element Keys (optional)</label>
-    <input
-      id="handy-dandy-rulegen-preferred-keys"
-      type="text"
-      name="preferredRuleKeys"
-      placeholder="FlatModifier, AdjustModifier, RollOption"
-    />
-    <p class="notes">Comma-separated. Leave blank to allow any valid PF2E key.</p>
-  </div>
-
-  <div class="form-group">
-    <label for="handy-dandy-rulegen-context-json">Existing system.rules JSON (optional)</label>
-    <textarea
-      id="handy-dandy-rulegen-context-json"
-      name="contextJson"
-      rows="8"
-      placeholder='[{"key":"FlatModifier","selector":"ac","type":"status","value":1}]'
-    ></textarea>
-    <p class="notes">If provided, it must be valid JSON and will be used as context.</p>
-  </div>
-
-  <div class="form-group">
-    <label for="handy-dandy-rulegen-constraints">Extra Constraints (optional)</label>
-    <textarea
-      id="handy-dandy-rulegen-constraints"
-      name="constraints"
-      rows="4"
-      placeholder="Any extra constraints such as no temporary effects, reusable slug naming, specific predicates, etc."
-    ></textarea>
-  </div>
-
-  <details class="handy-dandy-rulegen-supported-keys">
-    <summary>Supported PF2E Rule Element Keys ({{supportedRuleKeys.length}})</summary>
+  <details class="handy-dandy-rulegen-advanced">
+    <summary>
+      <span>Supported PF2E Rule Element Keys</span>
+      <span class="handy-dandy-rulegen-count">{{supportedRuleKeys.length}}</span>
+    </summary>
+    <p class="handy-dandy-rulegen-note">
+      Use these exact names in Preferred Rule Element Keys when you want to constrain the generator toward specific rule element types.
+    </p>
     <div class="handy-dandy-rulegen-key-list">
       {{#each supportedRuleKeys}}
         <code>{{this}}</code>

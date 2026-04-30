@@ -108,6 +108,16 @@ function sanitizeRequest(response: RuleElementGeneratorFormResponse): RuleElemen
   };
 }
 
+function decorateRuleElementDialogShell(root: HTMLElement): void {
+  const shell = root.matches(".window-app, dialog")
+    ? root
+    : (root.closest<HTMLElement>(".window-app, dialog") ?? root);
+  shell.classList.add("handy-dandy-rulegen-window");
+
+  const content = shell.querySelector<HTMLElement>(".window-content, [data-application-part='content']");
+  content?.classList.add("handy-dandy-rulegen-window-content");
+}
+
 async function promptRuleElementGenerationRequest(): Promise<RuleElementGenerationRequest | null> {
   const settings = readOpenRouterSettings();
   const defaultSeed = typeof settings.seed === "number" ? settings.seed : DEFAULT_GENERATION_SEED;
@@ -123,7 +133,11 @@ async function promptRuleElementGenerationRequest(): Promise<RuleElementGenerati
   const response = await waitForDialog<RuleElementGeneratorFormResponse>({
     title: `${CONSTANTS.MODULE_NAME} | Rule Element Generator`,
     content,
-    width: 860,
+    width: 980,
+    resizable: true,
+    render: (root) => {
+      decorateRuleElementDialogShell(root);
+    },
     buttons: [
       {
         action: "generate",
