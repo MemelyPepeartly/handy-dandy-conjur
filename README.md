@@ -16,7 +16,7 @@ and image-generation workflows.
 ## Dependencies
 
 - Requires `handy-dandy-core`.
-- Targets Foundry V13.
+- Targets Foundry V14.
 - Targets the PF2E system.
 
 ## Development

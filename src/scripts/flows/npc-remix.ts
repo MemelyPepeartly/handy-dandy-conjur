@@ -358,6 +358,10 @@ async function runNpcRemix(actor: Actor, request: NpcRemixRequest): Promise<void
         publication: canonical.publication,
       });
 
+      if (!generated) {
+        throw new Error("Actor generation returned no result.");
+      }
+
       const coverage = collectRemixCoverage(generated);
       const gap = getCoverageGap(normalizedRequest, coverage);
       if (!gap) {

@@ -1,6 +1,6 @@
 {
   "name": "handy-dandy-conjur",
-  "version": "1.17.8",
+  "version": "1.17.9",
   "type": "module",
   "scripts": {
     "build": "webpack --mode production",
@@ -17,7 +17,7 @@
   "devDependencies": {
     "copy-webpack-plugin": "^13.0.0",
     "fork-ts-checker-webpack-plugin": "^9.0.0",
-    "fvtt-types": "npm:@league-of-foundry-developers/foundry-vtt-types@^12.331.5",
+    "fvtt-types": "npm:@league-of-foundry-developers/foundry-vtt-types@^13.345.1",
     "ts-loader": "^9.5.2",
     "typescript": "^5.4.0",
     "webpack": "^5.99.9",

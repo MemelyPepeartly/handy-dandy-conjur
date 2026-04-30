@@ -4,11 +4,11 @@ import { AssumeGameReady } from '../../types/types';
  * Returns the game instance, throwing an error if it's not available
  * This allows for type-safe access to the game object
  */
-export function getGame(): Game & AssumeGameReady {
+export function getGame(): ReadyGame & AssumeGameReady {
   if (!game || !game.ready) {
     throw new Error('Game is not initialized yet');
   }
-  return game as Game & AssumeGameReady;
+  return game as ReadyGame & AssumeGameReady;
 }
 
 /**
@@ -42,14 +42,14 @@ export function getGameSettings(): ClientSettings {
  * Returns a promise that resolves when the game is ready
  * Useful for async functions that need to wait for game initialization
  */
-export async function whenGameReady(): Promise<Game & AssumeGameReady> {
+export async function whenGameReady(): Promise<ReadyGame & AssumeGameReady> {
   return new Promise((resolve) => {
     if (game?.ready) {
-      return resolve(game as Game & AssumeGameReady);
+      return resolve(game as ReadyGame & AssumeGameReady);
     }
     
     Hooks.once('ready', () => {
-      resolve(game as unknown as Game & AssumeGameReady);
+      resolve(game as ReadyGame & AssumeGameReady);
     });
   });
 }
