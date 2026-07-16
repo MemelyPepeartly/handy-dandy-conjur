@@ -1,7 +1,11 @@
-import { CONSTANTS } from "../constants";
+import {
+  fetchOpenRouterJson,
+  OpenRouterApiError,
+  OPENROUTER_API_BASE_URL,
+} from "./api";
 
-const OPENROUTER_CREDITS_URL = "https://openrouter.ai/api/v1/credits";
-const OPENROUTER_KEY_URL = "https://openrouter.ai/api/v1/key";
+const OPENROUTER_CREDITS_URL = OPENROUTER_API_BASE_URL + "/credits";
+const OPENROUTER_KEY_URL = OPENROUTER_API_BASE_URL + "/key";
 
 export interface OpenRouterCreditsSummary {
   totalCredits: number | null;
@@ -69,29 +73,29 @@ function readField(payload: unknown, ...keys: string[]): unknown {
 }
 
 async function fetchOpenRouterEndpoint(url: string, apiKey: string): Promise<FetchResult> {
-  const response = await fetch(url, {
-    method: "GET",
-    headers: {
-      Authorization: `Bearer ${apiKey}`,
-      "HTTP-Referer": window.location.origin,
-      "X-Title": CONSTANTS.MODULE_NAME,
-      Accept: "application/json",
-    },
-  });
-
-  const payload = await response
-    .json()
-    .catch(async () => {
-      const text = await response.text().catch(() => "");
-      return text;
+  try {
+    const payload = await fetchOpenRouterJson<unknown>(url, {
+      apiKey,
+      method: "GET",
     });
+    return {
+      ok: true,
+      status: 200,
+      statusText: "OK",
+      payload,
+    } satisfies FetchResult;
+  } catch (error) {
+    if (!(error instanceof OpenRouterApiError)) {
+      throw error;
+    }
 
-  return {
-    ok: response.ok,
-    status: response.status,
-    statusText: response.statusText,
-    payload,
-  } satisfies FetchResult;
+    return {
+      ok: false,
+      status: error.status,
+      statusText: error.message,
+      payload: error.error,
+    } satisfies FetchResult;
+  }
 }
 
 function parseOpenRouterError(payload: unknown): string | null {

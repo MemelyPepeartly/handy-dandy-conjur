@@ -21,8 +21,10 @@ interface CapabilitySummaryViewData {
   inputModalities: string;
   outputModalities: string;
   supportedParameters: string;
+  imageSupportedParameters: string;
   supportsStructuredOutputs: string;
   supportsToolCalling: string;
+  supportsImageStreaming: string;
 }
 
 interface OpenRouterModelManagerViewData {
@@ -87,8 +89,10 @@ function toCapabilityViewData(capabilities: OpenRouterModelCapabilities | undefi
     inputModalities: capabilities.inputModalities.join(", ") || "Unknown",
     outputModalities: capabilities.outputModalities.join(", ") || "Unknown",
     supportedParameters: capabilities.supportedParameters.join(", ") || "Unknown",
+    imageSupportedParameters: capabilities.imageSupportedParameters.join(", ") || "None advertised",
     supportsStructuredOutputs: capabilities.supportsStructuredOutputs ? "Yes" : "No",
     supportsToolCalling: capabilities.supportsToolCalling ? "Yes" : "No",
+    supportsImageStreaming: capabilities.supportsImageStreaming ? "Yes" : "No",
   };
 }
 
@@ -126,12 +130,16 @@ export class OpenRouterModelManagerSettings extends appv1.api.FormApplication {
     const catalog = getCachedOpenRouterModelChoiceCatalog() ?? await loadOpenRouterModelChoiceCatalog();
 
     return {
-      source: catalog.source === "network" ? "Live OpenRouter catalog" : "Fallback catalog",
+      source: catalog.source === "network"
+        ? "Live OpenRouter catalogs"
+        : catalog.source === "partial"
+          ? "Partial live catalog with fallback entries"
+          : "Fallback catalog",
       loadedAt: formatLoadedAt(catalog.loadedAt),
       textOptions: mapOptionsToView(catalog.textChoices, currentTextModel),
       imageOptions: mapOptionsToView(catalog.imageChoices, currentImageModel),
       textSelectionNote:
-        "Text models are limited to entries advertising structured outputs (structured_outputs/response_format).",
+        "Text models must advertise structured outputs or tool calling; structured outputs are preferred.",
       selectedTextModel: toCapabilityViewData(catalog.capabilitiesById[currentTextModel]),
       selectedImageModel: toCapabilityViewData(catalog.capabilitiesById[currentImageModel]),
     };
@@ -160,7 +168,7 @@ export class OpenRouterModelManagerSettings extends appv1.api.FormApplication {
 
     const catalog = getCachedOpenRouterModelChoiceCatalog() ?? await loadOpenRouterModelChoiceCatalog();
     if (!Object.hasOwn(catalog.textChoices, textModel)) {
-      throw new Error("Choose a text model that advertises structured outputs.");
+      throw new Error("Choose a text model that advertises structured outputs or tool calling.");
     }
     if (!Object.hasOwn(catalog.imageChoices, imageModel)) {
       throw new Error("Choose an image model that advertises text-to-image support.");

@@ -77,12 +77,12 @@ function formatRoutingRetryLabel(label: string): string {
       return "trying saved provider profile";
     case "base":
       return "retrying with default provider bundle";
-    case "without-web-plugin":
-      return "retrying without web-search plugin";
+    case "without-web-search":
+      return "retrying without the web-search server tool";
     case "relaxed-provider-parameters":
       return "retrying with relaxed provider parameters";
-    case "relaxed-provider-parameters-without-web-plugin":
-      return "retrying with relaxed provider parameters and no web plugin";
+    case "relaxed-provider-parameters-without-web-search":
+      return "retrying with relaxed provider parameters and no web search";
     case "minimal-parameters":
       return "retrying with minimal optional parameters";
     default:

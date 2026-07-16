@@ -19,6 +19,36 @@ and image-generation workflows.
 - Targets Foundry V14.
 - Targets the PF2E system.
 
+## OpenRouter Integration
+
+- Authentication is user-scoped. Manual API keys remain supported, while OAuth
+  uses S256 PKCE. Foundry desktop uses a temporary localhost callback port;
+  browser OAuth requires an HTTPS or localhost callback.
+- Structured PF2E data uses the stable Chat Completions API with strict
+  `json_schema` output and a function-tool fallback for schemas that need it.
+- Provider routing requests parameter-compatible endpoints first, then retains
+  Conjur's recovery retries for web-search, provider, and optional-parameter
+  incompatibilities.
+- Optional grounding uses OpenRouter's `openrouter:web_search` server tool.
+  OpenRouter currently labels server tools beta, so Conjur keeps a no-search
+  routing fallback. Image workflows use the dedicated `/api/v1/images` API
+  and the dedicated image-model capability catalog.
+- All OpenRouter requests use stable app-attribution headers and surface
+  in-band generation errors, request identifiers, costs, and retry guidance
+  when OpenRouter provides them.
+
+The default text model is OpenRouter's rolling OpenAI mini alias,
+`~openai/gpt-mini-latest`. Existing user-selected models are preserved.
+The default image model remains `openai/gpt-5-image-mini`.
+
+Current upstream references:
+
+- [OpenRouter API overview](https://openrouter.ai/docs/api/reference/overview)
+- [Structured outputs](https://openrouter.ai/docs/guides/features/structured-outputs)
+- [Web-search server tool](https://openrouter.ai/docs/guides/features/server-tools/web-search)
+- [Dedicated Image API](https://openrouter.ai/docs/guides/overview/multimodal/image-generation)
+- [OAuth](https://openrouter.ai/docs/guides/overview/auth/oauth)
+
 ## Development
 
 ```bash

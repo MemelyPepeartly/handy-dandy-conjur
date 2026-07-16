@@ -16,6 +16,31 @@ Handy Dandy Conjur owns the OpenRouter and AI generation stack.
 2. Preserve user-scoped settings and OpenRouter-first terminology.
 3. Keep browser and desktop OAuth flows working; update callback templates and runtime readers together.
 
+### Integration contract
+
+- `src/scripts/openrouter/api.ts` owns the base URL, app attribution, raw-fetch
+  error normalization, in-band error detection, and `Retry-After` handling.
+- Keep structured text generation on stable Chat Completions rather than the
+  beta Responses API. Send strict
+  `response_format.json_schema` plus `provider.require_parameters: true`;
+  use the forced function-tool path for schemas that cannot use strict
+  structured output.
+- Web grounding is the beta `openrouter:web_search` server tool. Keep the
+  no-search routing fallback; do not restore the deprecated web plugin payload
+  or `:online` model suffix.
+- Image generation is a direct `POST /api/v1/images` request. Discover
+  image models and accepted request fields through `GET /api/v1/images/models`;
+  an absent capability key means the field must not be sent.
+- Discover text capabilities from the current user model catalog when a key is
+  available, with the public text catalog and a small built-in catalog as
+  recovery paths.
+- Preserve the generated-output recovery contract: an OpenRouter or import
+  failure must not discard valid output that can still be reviewed or saved.
+
+When the upstream contract changes, update the request builder, capability
+catalog, settings/help text, and these notes together. Verify with
+`npx tsc --noEmit` and `npm run build`.
+
 ## Guardrails
 
 - Preserve `game.handyDandy.generation.*` and `game.handyDandy.flows.*`.

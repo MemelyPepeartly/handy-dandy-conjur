@@ -1,4 +1,4 @@
-export const DEFAULT_OPENROUTER_MODEL = "openai/gpt-5-mini";
+export const DEFAULT_OPENROUTER_MODEL = "~openai/gpt-mini-latest";
 export const DEFAULT_OPENROUTER_IMAGE_MODEL = "openai/gpt-5-image-mini";
 
 export type OpenRouterModelId = string;

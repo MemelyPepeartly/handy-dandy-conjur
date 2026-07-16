@@ -51,36 +51,6 @@ const authMethodLabel = (method: string): string => {
   return "Connected";
 };
 
-const shouldForceDesktopOAuth = (): boolean => {
-  try {
-    const url = new URL(window.location.href);
-    const isLocalHost = url.hostname === "localhost" || url.hostname === "127.0.0.1";
-    if (!isLocalHost) {
-      return false;
-    }
-
-    // OpenRouter browser OAuth requires HTTPS:443/3000 or localhost:3000.
-    // Local Foundry commonly runs at http://localhost:30000, which must use desktop flow.
-    if (url.protocol === "http:" && url.port !== "3000") {
-      return true;
-    }
-
-    return false;
-  } catch {
-    return false;
-  }
-};
-
-const isLocalInsecureOrigin = (): boolean => {
-  try {
-    const url = new URL(window.location.href);
-    const isLocalHost = url.hostname === "localhost" || url.hostname === "127.0.0.1";
-    return isLocalHost && url.protocol === "http:" && url.port !== "3000";
-  } catch {
-    return false;
-  }
-};
-
 export class OpenRouterAccountSettings extends appv1.api.FormApplication {
   #isBusy = false;
 
@@ -158,28 +128,12 @@ export class OpenRouterAccountSettings extends appv1.api.FormApplication {
       return;
     }
 
-    if (shouldForceDesktopOAuth()) {
-      ui.notifications?.info(`${CONSTANTS.MODULE_NAME} | Opening OpenRouter login in your default browser.`);
-      await this.#onOAuthConnect({ mode: "desktop" });
-      return;
-    }
-
-    if (isLocalInsecureOrigin() && !canUseDesktopOpenRouterOAuth()) {
-      ui.notifications?.warn(
-        `${CONSTANTS.MODULE_NAME} | Local browser OAuth on this Foundry URL may fail OpenRouter restrictions. ` +
-          `If it fails, use desktop Foundry OAuth flow or manual API key.`,
-      );
-    }
-
-    const useExternalBrowser = canUseDesktopOpenRouterOAuth();
-
-    if (useExternalBrowser) {
-      ui.notifications?.info(`${CONSTANTS.MODULE_NAME} | Complete OpenRouter login in your default browser.`);
-      await this.#onOAuthConnect({ mode: "auto" });
-      return;
-    }
-
-    ui.notifications?.info(`${CONSTANTS.MODULE_NAME} | Complete OpenRouter login in the new tab.`);
+    const destination = canUseDesktopOpenRouterOAuth()
+      ? "your default browser"
+      : "the new tab";
+    ui.notifications?.info(
+      CONSTANTS.MODULE_NAME + " | Complete OpenRouter login in " + destination + ".",
+    );
     await this.#onOAuthConnect({ mode: "auto" });
   }
 
@@ -206,27 +160,23 @@ export class OpenRouterAccountSettings extends appv1.api.FormApplication {
       const message = error instanceof Error ? error.message : String(error);
       if (message.includes("Failed to create or update app while creating auth code")) {
         ui.notifications?.error(
-          `${CONSTANTS.MODULE_NAME} | OpenRouter could not register this Foundry URL for OAuth. ` +
-            `Use HTTPS on port 443/3000 (or localhost:3000), or use a manual API key.`,
+          CONSTANTS.MODULE_NAME +
+            " | OpenRouter could not register this callback URL. Use Foundry over HTTPS, " +
+            "use the desktop app's localhost flow, or enter a manual API key.",
         );
-        console.error(`${CONSTANTS.MODULE_NAME} | OpenRouter OAuth app registration failed`, error);
-        return;
-      }
-      if (message.includes("OpenRouter OAuth requires HTTPS on port 443 or 3000")) {
-        ui.notifications?.error(
-          `${CONSTANTS.MODULE_NAME} | Browser OAuth requires HTTPS:443/3000 or localhost:3000. ` +
-            `For Foundry desktop, the module now uses external-browser OAuth with localhost:3000 callback.`,
-        );
+        console.error(CONSTANTS.MODULE_NAME + " | OpenRouter OAuth app registration failed", error);
         return;
       }
       if (
         message.includes("Desktop OAuth requires Foundry desktop runtime.") ||
         message.includes("Desktop OAuth callback server is unavailable in this runtime.") ||
-        message.includes("Unable to start local OAuth callback server on localhost:3000.")
+        message.includes("local OpenRouter OAuth callback server") ||
+        message.includes("callback server did not report its local port")
       ) {
         ui.notifications?.error(
-          `${CONSTANTS.MODULE_NAME} | Desktop OAuth callback runtime is unavailable. ` +
-            `Use the module in Foundry desktop with desktop callback support, or paste a manual OpenRouter API key.`,
+          CONSTANTS.MODULE_NAME +
+            " | Desktop OAuth callback runtime is unavailable. Use browser OAuth over HTTPS " +
+            "or localhost, or enter a manual OpenRouter API key.",
         );
         return;
       }
