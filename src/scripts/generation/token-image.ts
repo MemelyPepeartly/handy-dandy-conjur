@@ -410,7 +410,18 @@ async function uploadImage(
   await ensureDataDirectory(targetDir);
 
   const blob = base64ToBlob(image.base64, image.mimeType);
-  const extension = image.mimeType === "image/webp" ? "webp" : "png";
+  const extension = (() => {
+    switch (image.mimeType.toLowerCase()) {
+      case "image/webp":
+        return "webp";
+      case "image/jpeg":
+        return "jpg";
+      case "image/svg+xml":
+        return "svg";
+      default:
+        return "png";
+    }
+  })();
   const file = new File([blob], `${fileName}.${extension}`, {
     type: image.mimeType,
   });

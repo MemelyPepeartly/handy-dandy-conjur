@@ -1,8 +1,10 @@
 import { OpenAI } from "openai";
 import { CONSTANTS } from "../constants";
 import { OpenRouterClient } from "./client";
-
-const OPENROUTER_BASE_URL = "https://openrouter.ai/api/v1";
+import {
+  createOpenRouterAttributionHeaders,
+  OPENROUTER_API_BASE_URL,
+} from "./api";
 
 const safeReadSetting = (key: string): unknown => {
   try {
@@ -24,12 +26,9 @@ export function readConfiguredApiKey(): string {
 export function createOpenRouterSdk(apiKey: string): OpenAI {
   return new OpenAI({
     apiKey,
-    baseURL: OPENROUTER_BASE_URL,
+    baseURL: OPENROUTER_API_BASE_URL,
     dangerouslyAllowBrowser: true,
-    defaultHeaders: {
-      "HTTP-Referer": window.location.origin,
-      "X-Title": CONSTANTS.MODULE_NAME,
-    },
+    defaultHeaders: createOpenRouterAttributionHeaders(),
   });
 }
 

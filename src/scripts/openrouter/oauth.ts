@@ -6,7 +6,8 @@ const OAUTH_TIMEOUT_MS = 3 * 60 * 1000;
 const OAUTH_POLL_MS = 250;
 const BROWSER_RESULT_STORAGE_KEY = `${CONSTANTS.MODULE_ID}:openrouter-oauth-result`;
 const LEGACY_BROWSER_RESULT_STORAGE_KEY = "handy-dandy:openrouter-oauth-result";
-const DESKTOP_CALLBACK_PORT = 3000;
+const DESKTOP_CALLBACK_BIND_HOST = "localhost";
+const DESKTOP_CALLBACK_PUBLIC_HOST = "localhost";
 const DESKTOP_CALLBACK_PRIMARY_PATH = "/";
 const DESKTOP_CALLBACK_LEGACY_PATH = "/handy-dandy-openrouter-callback";
 const DESKTOP_LAUNCH_QUERY_PARAM = `${CONSTANTS.MODULE_ID.replaceAll("-", "_")}_openrouter_launch`;
@@ -37,7 +38,9 @@ interface ConnectWithOpenRouterOptions {
 }
 
 interface DesktopCallbackServer {
+  callbackUrl: string;
   launcherUrl: string;
+  setAuthorizationUrl: (authUrl: string) => void;
   getPayload: () => OAuthCallbackPayload | null;
   close: () => void;
 }
@@ -57,6 +60,16 @@ function randomBase64Url(byteLength: number): string {
   const bytes = new Uint8Array(byteLength);
   crypto.getRandomValues(bytes);
   return encodeBase64Url(bytes);
+}
+
+async function createS256CodeChallenge(codeVerifier: string): Promise<string> {
+  if (!crypto.subtle) {
+    throw new Error("OpenRouter OAuth requires Web Crypto support for S256 PKCE.");
+  }
+
+  const verifierBytes = new TextEncoder().encode(codeVerifier);
+  const digest = await crypto.subtle.digest("SHA-256", verifierBytes);
+  return encodeBase64Url(new Uint8Array(digest));
 }
 
 function parseErrorMessage(payload: unknown): string | null {
@@ -139,47 +152,40 @@ function buildBrowserCallbackUrl(): string {
   ).toString();
 }
 
-function buildDesktopCallbackUrl(): string {
-  // OpenRouter docs specifically recommend localhost:3000 for local callback/referrer.
-  return `http://localhost:${DESKTOP_CALLBACK_PORT}`;
-}
-
 function isValidOpenRouterOAuthUrl(url: URL): boolean {
-  if (url.protocol === "http:" && url.hostname === "localhost" && url.port === "3000") {
+  if (
+    url.protocol === "http:" &&
+    (url.hostname === "localhost" || url.hostname === "127.0.0.1")
+  ) {
     return true;
   }
 
-  if (url.protocol !== "https:") {
-    return false;
-  }
-
-  const port = url.port || "443";
-  return port === "443" || port === "3000";
+  return url.protocol === "https:";
 }
 
 function assertBrowserOAuthUrlCompatibility(callbackUrl: string): void {
-  const originUrl = new URL(window.location.origin);
   const callback = new URL(callbackUrl);
 
-  if (isValidOpenRouterOAuthUrl(originUrl) && isValidOpenRouterOAuthUrl(callback)) {
+  if (isValidOpenRouterOAuthUrl(callback)) {
     return;
   }
 
-  console.warn(
-    `${CONSTANTS.MODULE_NAME} | OpenRouter OAuth URL compatibility warning. ` +
-      `Origin=${window.location.origin}, Callback=${callbackUrl}.`,
+  throw new Error(
+    "OpenRouter browser OAuth requires an HTTPS callback or a localhost callback. " +
+      "Open Foundry over HTTPS, use Foundry desktop, or enter a manual API key.",
   );
 }
 
-function createAuthorizationRequest(callbackUrl: string): OpenRouterAuthorizationRequest {
+async function createAuthorizationRequest(callbackUrl: string): Promise<OpenRouterAuthorizationRequest> {
   const codeVerifier = randomBase64Url(64);
   const state = randomBase64Url(24);
+  const codeChallenge = await createS256CodeChallenge(codeVerifier);
 
   const authUrl = new URL(OPENROUTER_AUTH_URL);
   authUrl.searchParams.set("callback_url", callbackUrl);
   authUrl.searchParams.set("response_type", "code");
-  authUrl.searchParams.set("code_challenge", codeVerifier);
-  authUrl.searchParams.set("code_challenge_method", "plain");
+  authUrl.searchParams.set("code_challenge", codeChallenge);
+  authUrl.searchParams.set("code_challenge_method", "S256");
   authUrl.searchParams.set("state", state);
 
   return {
@@ -216,8 +222,7 @@ function getServerErrorMessage(error: unknown): string {
   };
 
   if (candidate.code === "EADDRINUSE") {
-    return `Unable to start local OAuth callback server on localhost:${DESKTOP_CALLBACK_PORT}. ` +
-      `Close the app using that port, then try again.`;
+    return "Unable to start a local OpenRouter OAuth callback server. Please try again.";
   }
 
   if (typeof candidate.message === "string" && candidate.message.trim().length > 0) {
@@ -270,7 +275,7 @@ function desktopLaunchResponseHtml(authUrl: string): string {
 </html>`;
 }
 
-async function startDesktopCallbackServer(authUrl: string): Promise<DesktopCallbackServer> {
+async function startDesktopCallbackServer(): Promise<DesktopCallbackServer> {
   const runtime = globalThis as typeof globalThis & {
     require?: (moduleName: string) => unknown;
   };
@@ -285,6 +290,7 @@ async function startDesktopCallbackServer(authUrl: string): Promise<DesktopCallb
       off: (event: string, listener: (...args: unknown[]) => void) => void;
       once: (event: string, listener: (...args: unknown[]) => void) => void;
       listen: (port: number, host?: string) => void;
+      address: () => unknown;
       close: () => void;
     };
   };
@@ -294,6 +300,8 @@ async function startDesktopCallbackServer(authUrl: string): Promise<DesktopCallb
   }
 
   let latestPayload: OAuthCallbackPayload | null = null;
+  let callbackBaseUrl = "";
+  let authorizationUrl = "";
 
   const server = http.createServer((request: unknown, response: unknown) => {
     const req = request as { url?: string };
@@ -304,12 +312,18 @@ async function startDesktopCallbackServer(authUrl: string): Promise<DesktopCallb
     };
 
     const rawUrl = typeof req.url === "string" ? req.url : "/";
-    const parsedUrl = new URL(rawUrl, `http://localhost:${DESKTOP_CALLBACK_PORT}`);
+    const parsedUrl = new URL(rawUrl, callbackBaseUrl || "http://localhost");
 
     if (parsedUrl.searchParams.get(DESKTOP_LAUNCH_QUERY_PARAM) === "1") {
+      if (!authorizationUrl) {
+        res.statusCode = 503;
+        res.setHeader("content-type", "text/plain; charset=utf-8");
+        res.end("OpenRouter authorization is not ready.");
+        return;
+      }
       res.statusCode = 200;
       res.setHeader("content-type", "text/html; charset=utf-8");
-      res.end(desktopLaunchResponseHtml(authUrl));
+      res.end(desktopLaunchResponseHtml(authorizationUrl));
       return;
     }
 
@@ -348,13 +362,33 @@ async function startDesktopCallbackServer(authUrl: string): Promise<DesktopCallb
     };
     server.once("listening", onListening);
     server.once("error", onError);
-    server.listen(DESKTOP_CALLBACK_PORT);
+    server.listen(0, DESKTOP_CALLBACK_BIND_HOST);
   }).catch((error: unknown) => {
     throw new Error(getServerErrorMessage(error));
   });
 
+  const address = server.address();
+  const port =
+    address &&
+    typeof address === "object" &&
+    !Array.isArray(address) &&
+    typeof (address as { port?: unknown }).port === "number"
+      ? (address as { port: number }).port
+      : null;
+  if (port === null) {
+    server.close();
+    throw new Error("Desktop OAuth callback server did not report its local port.");
+  }
+
+  callbackBaseUrl =
+    "http://" + DESKTOP_CALLBACK_PUBLIC_HOST + ":" + String(port);
+
   return {
-    launcherUrl: `http://localhost:${DESKTOP_CALLBACK_PORT}/?${DESKTOP_LAUNCH_QUERY_PARAM}=1`,
+    callbackUrl: callbackBaseUrl,
+    launcherUrl: callbackBaseUrl + "/?" + DESKTOP_LAUNCH_QUERY_PARAM + "=1",
+    setAuthorizationUrl: (authUrl: string) => {
+      authorizationUrl = authUrl;
+    },
     getPayload: () => latestPayload,
     close: () => {
       try {
@@ -521,7 +555,7 @@ async function exchangeAuthorizationCode(code: string, codeVerifier: string): Pr
     body: JSON.stringify({
       code,
       code_verifier: codeVerifier,
-      code_challenge_method: "plain",
+      code_challenge_method: "S256",
     }),
   });
 
@@ -546,7 +580,7 @@ async function exchangeAuthorizationCode(code: string, codeVerifier: string): Pr
 async function runBrowserFlow(): Promise<string> {
   const callbackUrl = buildBrowserCallbackUrl();
   assertBrowserOAuthUrlCompatibility(callbackUrl);
-  const request = createAuthorizationRequest(callbackUrl);
+  const request = await createAuthorizationRequest(callbackUrl);
   clearBrowserPayload();
   const popup = openAuthTab(request.authUrl);
   const payload = await waitForBrowserPayload(request.state, popup);
@@ -555,21 +589,16 @@ async function runBrowserFlow(): Promise<string> {
 }
 
 async function runDesktopFlow(): Promise<string> {
-  const request = createAuthorizationRequest(buildDesktopCallbackUrl());
-  // Match Moulinette behavior: open a tab from the click context first.
   const preOpenedTab = openAuthTab("about:blank");
   let callbackServer: DesktopCallbackServer | null = null;
   try {
-    callbackServer = await startDesktopCallbackServer(request.authUrl);
-    // Route through localhost:3000 so OpenRouter sees an allowed local referrer.
+    callbackServer = await startDesktopCallbackServer();
+    const request = await createAuthorizationRequest(callbackServer.callbackUrl);
+    callbackServer.setAuthorizationUrl(request.authUrl);
     navigateAuthTab(preOpenedTab, callbackServer.launcherUrl);
     const payload = await waitForDesktopPayload(callbackServer, request.state);
     const code = extractAuthorizationCode(payload, request.state);
     return await exchangeAuthorizationCode(code, request.codeVerifier);
-  } catch (error) {
-    // If callback setup fails, still launch auth so user sees the flow.
-    navigateAuthTab(preOpenedTab, request.authUrl);
-    throw error;
   } finally {
     if (preOpenedTab && !preOpenedTab.closed) {
       try {

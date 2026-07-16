@@ -115,7 +115,7 @@ export async function registerSettings(): Promise<void> {
 
   settings.register(CONSTANTS.MODULE_ID, "OpenRouterEnableWebSearch", {
     name: "OpenRouter Web Search",
-    hint: "Enable OpenRouter web plugin for generation requests. Recommended for PF2E rulings and current references.",
+    hint: "Allow the current OpenRouter web-search server tool when structured generation can use it. Search adds provider or search-engine costs.",
     scope: USER_SCOPE,
     config: true,
     type: Boolean,
@@ -127,11 +127,16 @@ export async function registerSettings(): Promise<void> {
 
   settings.register(CONSTANTS.MODULE_ID, "OpenRouterWebSearchMaxResults", {
     name: "OpenRouter Web Search Max Results",
-    hint: "Maximum web results used per request when web search is enabled (1-10).",
+    hint: "Maximum total web results used per request when web search is enabled (1-25).",
     scope: USER_SCOPE,
     config: true,
     type: Number,
     default: 5,
+    range: {
+      min: 1,
+      max: 25,
+      step: 1,
+    },
     onChange: () => {
       updateOpenRouterClientFromSettings();
     },

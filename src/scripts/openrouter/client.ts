@@ -8,6 +8,10 @@ import {
 import {
   getCachedOpenRouterModelChoiceCatalog,
 } from "./model-catalog";
+import {
+  fetchOpenRouterJson,
+  OPENROUTER_API_BASE_URL,
+} from "./api";
 
 export interface JsonSchemaDefinition {
   name: string;
@@ -19,6 +23,8 @@ export interface OpenRouterUsageMetrics {
   inputTokens?: number;
   outputTokens?: number;
   totalTokens?: number;
+  cost?: number;
+  isByok?: boolean;
 }
 
 function extractNestedErrorMessage(value: unknown, depth = 0): string | undefined {
@@ -110,12 +116,35 @@ type JsonValue =
   | JsonValue[]
   | { [key: string]: JsonValue };
 
-type ResponseCreateParams = Parameters<OpenAI["responses"]["create"]>[0];
 type ChatCompletionCreateParams = Parameters<OpenAI["chat"]["completions"]["create"]>[0];
 
 const isRecord = (value: unknown): value is Record<string, unknown> => {
   return Boolean(value) && typeof value === "object" && !Array.isArray(value);
 };
+
+function throwForEmbeddedOpenRouterError(response: unknown): void {
+  if (!isRecord(response) || !isRecord(response.error)) {
+    return;
+  }
+
+  const payload = response.error;
+  const message = extractNestedErrorMessage(payload) ?? "OpenRouter returned an in-band generation error.";
+  const metadata = isRecord(payload.metadata) ? payload.metadata : null;
+  const codeCandidate = metadata?.error_type ?? metadata?.provider_code ?? payload.code;
+  const error = new Error(message) as Error & {
+    status?: number;
+    code?: string;
+    error?: unknown;
+  };
+  if (typeof payload.code === "number" && Number.isFinite(payload.code)) {
+    error.status = Math.trunc(payload.code);
+  }
+  if (typeof codeCandidate === "string" && codeCandidate.trim()) {
+    error.code = codeCandidate.trim();
+  }
+  error.error = response;
+  throw error;
+}
 
 function hasLooseAdditionalProperties(node: unknown): boolean {
   if (Array.isArray(node)) {
@@ -184,6 +213,7 @@ function normalizeRequiredProperties(node: unknown): JsonValue {
 }
 
 export interface OpenRouterClientConfig {
+  apiKey?: string;
   model: string;
   imageModel: string;
   temperature: number;
@@ -193,9 +223,12 @@ export interface OpenRouterClientConfig {
   seed?: number;
 }
 
-interface OpenRouterWebPluginConfig {
-  id: "web";
-  max_results: number;
+interface OpenRouterWebSearchTool {
+  type: "openrouter:web_search";
+  parameters: {
+    max_results: number;
+    max_total_results: number;
+  };
 }
 
 const sanitizeNumber = (value: unknown): number | undefined => {
@@ -209,7 +242,7 @@ const sanitizeWebSearchMaxResults = (value: unknown): number | undefined => {
     return undefined;
   }
 
-  return Math.max(1, Math.min(10, numeric));
+  return Math.max(1, Math.min(25, numeric));
 };
 
 export const readOpenRouterSettings = (): OpenRouterClientConfig => {
@@ -230,8 +263,10 @@ export const readOpenRouterSettings = (): OpenRouterClientConfig => {
   const seedSetting = safeGet("OpenRouterSeed");
   const enableWebSearch = safeGet("OpenRouterEnableWebSearch");
   const webSearchMaxResults = safeGet("OpenRouterWebSearchMaxResults");
+  const apiKey = safeGet("OpenRouterApiKey");
 
   const config: OpenRouterClientConfig = {
+    apiKey: typeof apiKey === "string" && apiKey.trim() ? apiKey.trim() : undefined,
     model: normalizeModelId(model, DEFAULT_OPENROUTER_MODEL),
     imageModel: normalizeModelId(imageModel, DEFAULT_OPENROUTER_IMAGE_MODEL),
     temperature: sanitizeNumber(temperature) ?? 0,
@@ -267,6 +302,7 @@ export interface GenerateImageOptions {
   background?: "transparent" | "opaque";
   quality?: "low" | "medium" | "high";
   format?: "png" | "webp";
+  seed?: number;
   referenceImages?: File[];
 }
 
@@ -293,46 +329,6 @@ function bytesToBase64(bytes: Uint8Array): string {
   return btoa(binary);
 }
 
-async function fetchImageAsBase64(url: string): Promise<{ base64: string; mimeType: string | null }> {
-  const response = await fetch(url);
-  if (!response.ok) {
-    throw new Error(`Failed to fetch generated image from URL (${response.status} ${response.statusText}).`);
-  }
-
-  const buffer = await response.arrayBuffer();
-  const base64 = bytesToBase64(new Uint8Array(buffer));
-  const mimeType = response.headers.get("content-type");
-  return { base64, mimeType };
-}
-
-interface ParsedDataUrl {
-  base64: string;
-  mimeType: string;
-}
-
-function parseDataUrl(value: string): ParsedDataUrl | null {
-  const trimmed = value.trim();
-  const match = /^data:([^;,]+)?(?:;[^,]*)?,(.*)$/i.exec(trimmed);
-  if (!match) {
-    return null;
-  }
-
-  const mimeType = match[1]?.trim() || "image/png";
-  const payload = match[2] ?? "";
-
-  // If the payload is not marked as base64, encode it so callers always
-  // receive canonical base64 bytes.
-  const isBase64 = /;base64,/i.test(trimmed);
-  const base64 = isBase64
-    ? payload
-    : bytesToBase64(new TextEncoder().encode(decodeURIComponent(payload)));
-
-  return {
-    base64,
-    mimeType,
-  };
-}
-
 function mapImageSizeToAspectRatio(size: GenerateImageOptions["size"]): "1:1" | "3:2" | "2:3" | undefined {
   switch (size) {
     case "1536x1024":
@@ -351,68 +347,6 @@ async function fileToDataUrl(file: File): Promise<string> {
   const base64 = bytesToBase64(new Uint8Array(buffer));
   const mimeType = file.type?.trim() || "application/octet-stream";
   return `data:${mimeType};base64,${base64}`;
-}
-
-function extractMessageText(content: unknown): string | undefined {
-  if (typeof content === "string") {
-    const trimmed = content.trim();
-    return trimmed || undefined;
-  }
-
-  if (!Array.isArray(content)) {
-    return undefined;
-  }
-
-  const parts: string[] = [];
-  for (const block of content) {
-    if (!isRecord(block)) {
-      continue;
-    }
-
-    const text = block.text;
-    if (typeof text === "string" && text.trim()) {
-      parts.push(text.trim());
-    }
-  }
-
-  if (!parts.length) {
-    return undefined;
-  }
-
-  return parts.join("\n");
-}
-
-function extractImageUrl(value: unknown): string | null {
-  if (typeof value === "string" && value.trim()) {
-    return value.trim();
-  }
-
-  if (!isRecord(value)) {
-    return null;
-  }
-
-  const directUrl = value.url;
-  if (typeof directUrl === "string" && directUrl.trim()) {
-    return directUrl.trim();
-  }
-
-  const snake = value.image_url;
-  if (typeof snake === "string" && snake.trim()) {
-    return snake.trim();
-  }
-  if (isRecord(snake) && typeof snake.url === "string" && snake.url.trim()) {
-    return snake.url.trim();
-  }
-
-  const camel = value.imageUrl;
-  if (typeof camel === "string" && camel.trim()) {
-    return camel.trim();
-  }
-  if (isRecord(camel) && typeof camel.url === "string" && camel.url.trim()) {
-    return camel.url.trim();
-  }
-
-  return null;
 }
 
 function extractBase64Payload(value: unknown): string | null {
@@ -438,6 +372,11 @@ function extractImageMimeType(value: unknown): string | null {
     return null;
   }
 
+  const mediaType = value.media_type;
+  if (typeof mediaType === "string" && mediaType.trim().startsWith("image/")) {
+    return mediaType.trim();
+  }
+
   const snake = value.mime_type;
   if (typeof snake === "string" && snake.trim().startsWith("image/")) {
     return snake.trim();
@@ -451,88 +390,31 @@ function extractImageMimeType(value: unknown): string | null {
   return null;
 }
 
-interface ParsedChatImage {
-  base64: string;
-  mimeType: string;
-  revisedPrompt?: string;
+interface OpenRouterImageApiResponse {
+  data?: unknown;
+  usage?: unknown;
 }
 
-async function parseImageFromChatResponse(
-  response: unknown,
+function parseImageApiResponse(
+  response: OpenRouterImageApiResponse,
   fallbackMimeType: string,
-): Promise<ParsedChatImage | null> {
-  if (!isRecord(response)) {
-    return null;
-  }
-
-  const choices = Array.isArray(response.choices) ? response.choices : [];
-  for (const choice of choices) {
-    if (!isRecord(choice)) {
+): GeneratedImageResult | null {
+  const entries = Array.isArray(response.data) ? response.data : [];
+  for (const entry of entries) {
+    const base64 = extractBase64Payload(entry);
+    if (!base64) {
       continue;
     }
 
-    const message = isRecord(choice.message) ? choice.message : null;
-    if (!message) {
-      continue;
-    }
+    const revisedPrompt = isRecord(entry) && typeof entry.revised_prompt === "string"
+      ? entry.revised_prompt.trim() || undefined
+      : undefined;
 
-    const revisedPrompt = extractMessageText(message.content);
-    const imageEntries: unknown[] = [];
-
-    if (Array.isArray(message.images)) {
-      imageEntries.push(...message.images);
-    }
-
-    if (Array.isArray(message.content)) {
-      for (const block of message.content) {
-        if (!isRecord(block)) {
-          continue;
-        }
-
-        const blockType = typeof block.type === "string" ? block.type : "";
-        if (blockType === "image_url" || blockType === "image") {
-          imageEntries.push(block);
-          continue;
-        }
-
-        if (extractImageUrl(block) || extractBase64Payload(block)) {
-          imageEntries.push(block);
-        }
-      }
-    }
-
-    for (const entry of imageEntries) {
-      const base64 = extractBase64Payload(entry);
-      const mimeType = extractImageMimeType(entry) ?? fallbackMimeType;
-      if (base64) {
-        return {
-          base64,
-          mimeType,
-          revisedPrompt,
-        };
-      }
-
-      const imageUrl = extractImageUrl(entry);
-      if (!imageUrl) {
-        continue;
-      }
-
-      const parsedDataUrl = parseDataUrl(imageUrl);
-      if (parsedDataUrl) {
-        return {
-          base64: parsedDataUrl.base64,
-          mimeType: parsedDataUrl.mimeType,
-          revisedPrompt,
-        };
-      }
-
-      const fetched = await fetchImageAsBase64(imageUrl);
-      return {
-        base64: fetched.base64,
-        mimeType: fetched.mimeType?.startsWith("image/") ? fetched.mimeType : mimeType,
-        revisedPrompt,
-      };
-    }
+    return {
+      base64,
+      mimeType: extractImageMimeType(entry) ?? fallbackMimeType,
+      revisedPrompt,
+    };
   }
 
   return null;
@@ -570,7 +452,7 @@ interface OpenRouterGenerationAttempt<T> {
 }
 
 interface RoutingProfile {
-  disableWebPlugin?: boolean;
+  disableWebSearchTool?: boolean;
   relaxProviderParameters?: boolean;
   minimalParameters?: boolean;
 }
@@ -663,76 +545,88 @@ export class OpenRouterClient {
       : this.#config.imageModel;
     this.#assertImageModelSupported(model);
 
-    const format = options.format ?? "png";
+    const apiKey = this.#config.apiKey?.trim();
+    if (!apiKey) {
+      throw new Error("OpenRouter image generation requires a configured API key.");
+    }
+
     const referenceImages = options.referenceImages?.filter((entry): entry is File => entry instanceof File) ?? [];
 
     if (referenceImages.length > 16) {
-      throw new Error("OpenRouter image edits support up to 16 reference images.");
+      throw new Error("Handy Dandy accepts up to 16 reference images per image request.");
     }
 
-    const fallbackMimeType = format === "webp" ? "image/webp" : "image/png";
     const referenceImageDataUrls = await Promise.all(referenceImages.map((entry) => fileToDataUrl(entry)));
-    const content = referenceImageDataUrls.length > 0
-      ? [
-        { type: "text", text: prompt },
-        ...referenceImageDataUrls.map((url) => ({
-          type: "image_url",
-          image_url: { url },
-        })),
-      ]
-      : prompt;
-
-    const aspectRatio = mapImageSizeToAspectRatio(options.size);
-    const requestBase: Record<string, unknown> = {
+    const request: Record<string, unknown> = {
       model,
-      stream: false,
-      messages: [
-        {
-          role: "user",
-          content,
-        },
-      ],
+      prompt,
     };
-    this.#applyOpenRouterPlugins(requestBase);
 
-    if (aspectRatio) {
-      requestBase.image_config = {
-        aspect_ratio: aspectRatio,
-      };
-    }
-
-    // OpenRouter image generation now routes through chat/completions with
-    // image modalities. Some models are image-only; others output text+image.
-    const modalityAttempts: Array<readonly ["image", "text"] | readonly ["image"]> = [
-      ["image", "text"],
-      ["image"],
-    ];
-
-    let lastError: unknown = null;
-    for (const modalities of modalityAttempts) {
-      const request: Record<string, unknown> = {
-        ...requestBase,
-        modalities,
-      };
-
-      try {
-        const response = await this.#openai.chat.completions.create(
-          request as unknown as ChatCompletionCreateParams,
-        );
-        const parsed = await parseImageFromChatResponse(response, fallbackMimeType);
-        if (parsed) {
-          return parsed;
+    if (options.size) {
+      if (this.#imageModelSupportsParameter(model, "size")) {
+        request.size = options.size;
+      } else {
+        if (this.#imageModelSupportsParameter(model, "resolution")) {
+          request.resolution = "1K";
         }
-      } catch (error) {
-        lastError = error;
-        continue;
+        const aspectRatio = mapImageSizeToAspectRatio(options.size);
+        if (aspectRatio && this.#imageModelSupportsParameter(model, "aspect_ratio")) {
+          request.aspect_ratio = aspectRatio;
+        }
       }
     }
 
-    if (lastError instanceof Error) {
-      throw lastError;
+    if (options.quality && this.#imageModelSupportsParameter(model, "quality")) {
+      request.quality = options.quality;
     }
-    throw new Error("OpenRouter image generation did not return image data.");
+    if (options.background && this.#imageModelSupportsParameter(model, "background")) {
+      request.background = options.background;
+    }
+
+    const format = options.format ?? "png";
+    const outputFormatSupported = this.#imageModelSupportsParameter(model, "output_format");
+    if (outputFormatSupported) {
+      request.output_format = format;
+    }
+
+    const seed = sanitizeNumber(options.seed ?? this.#config.seed);
+    if (
+      typeof seed === "number" &&
+      Number.isInteger(seed) &&
+      this.#imageModelSupportsParameter(model, "seed")
+    ) {
+      request.seed = seed;
+    }
+
+    if (referenceImageDataUrls.length > 0) {
+      if (!this.#imageModelSupportsParameter(model, "input_references")) {
+        throw new Error(
+          "The selected OpenRouter image model does not advertise reference-image support.",
+        );
+      }
+      request.input_references = referenceImageDataUrls.map((url) => ({
+        type: "image_url",
+        image_url: { url },
+      }));
+    }
+
+    const response = await fetchOpenRouterJson<OpenRouterImageApiResponse>(
+      OPENROUTER_API_BASE_URL + "/images",
+      {
+        apiKey,
+        method: "POST",
+        body: request,
+      },
+    );
+    const fallbackMimeType = outputFormatSupported && format === "webp"
+      ? "image/webp"
+      : "image/png";
+    const parsed = parseImageApiResponse(response, fallbackMimeType);
+    if (parsed) {
+      return parsed;
+    }
+
+    throw new Error("OpenRouter Image API did not return image data.");
   }
 
   async #generateStructured<T>(
@@ -741,29 +635,29 @@ export class OpenRouterClient {
     options?: GenerateWithSchemaOptions,
   ): Promise<OpenRouterGenerationAttempt<T>> {
     const prepared = this.#prepareSchemaDefinition(schema);
-    const request: ResponseCreateParams = {
+    const request: ChatCompletionCreateParams = {
       model: this.#config.model,
-      input: this.#createInputMessages(
+      messages: this.#createInputMessages(
         prompt,
         "Return valid JSON that satisfies the requested schema.",
       ),
-      metadata: this.#createMetadata(options?.seed),
-      text: {
-        format: {
-          type: "json_schema",
+      response_format: {
+        type: "json_schema",
+        json_schema: {
           name: prepared.name,
           description: prepared.description ?? "Return JSON matching the provided schema.",
           schema: prepared.schema,
           strict: true,
         },
       },
+      stream: false,
     };
 
-    this.#applySamplingParameters(request);
+    this.#applySamplingParameters(request, options?.seed);
     this.#applySchemaProviderPreferences(request as unknown as Record<string, unknown>);
-    this.#applyOpenRouterPlugins(request as unknown as Record<string, unknown>);
+    this.#applyOpenRouterWebSearchTool(request as unknown as Record<string, unknown>);
 
-    const response = await this.#createResponseWithRoutingFallback(request, options);
+    const response = await this.#createChatCompletionWithRoutingFallback(request, options);
 
     return {
       response,
@@ -777,30 +671,34 @@ export class OpenRouterClient {
     options?: GenerateWithSchemaOptions,
   ): Promise<OpenRouterGenerationAttempt<T>> {
     const prepared = this.#prepareSchemaDefinition(schema);
-    const request: ResponseCreateParams = {
+    const request: ChatCompletionCreateParams = {
       model: this.#config.model,
-      metadata: this.#createMetadata(options?.seed),
-      input: this.#createInputMessages(
+      messages: this.#createInputMessages(
         prompt,
         `You are a JSON serializer. Always provide valid JSON for the ${schema.name} tool that satisfies the supplied schema.`,
       ),
       tools: [
         {
           type: "function",
-          name: prepared.name,
-          description: prepared.description ?? "Return JSON matching the provided schema.",
-          parameters: prepared.schema,
-          strict: true,
+          function: {
+            name: prepared.name,
+            description: prepared.description ?? "Return JSON matching the provided schema.",
+            parameters: prepared.schema,
+            strict: true,
+          },
         },
       ],
-      tool_choice: { type: "function", name: prepared.name },
+      tool_choice: {
+        type: "function",
+        function: { name: prepared.name },
+      },
+      stream: false,
     };
 
-    this.#applySamplingParameters(request);
+    this.#applySamplingParameters(request, options?.seed);
     this.#applySchemaProviderPreferences(request as unknown as Record<string, unknown>);
-    this.#applyOpenRouterPlugins(request as unknown as Record<string, unknown>);
 
-    const response = await this.#createResponseWithRoutingFallback(request, options);
+    const response = await this.#createChatCompletionWithRoutingFallback(request, options);
 
     return {
       response,
@@ -864,7 +762,7 @@ export class OpenRouterClient {
     );
   }
 
-  #shouldRetryWithoutPlugins(error: unknown): boolean {
+  #shouldRetryRouting(error: unknown): boolean {
     if (!(error instanceof Error)) {
       return false;
     }
@@ -876,13 +774,20 @@ export class OpenRouterClient {
     ];
     const combined = parts.join(" ").toLowerCase();
 
-    const isRoutingStatus = candidate.status === 404 || candidate.status === 400;
+    const isRoutingStatus =
+      candidate.status === 400 ||
+      candidate.status === 404 ||
+      candidate.status === 422;
     return isRoutingStatus &&
       (
         combined.includes("no endpoints found") ||
         combined.includes("requested parameters") ||
         combined.includes("provider-selection") ||
-        combined.includes("can handle the requested parameters")
+        combined.includes("can handle the requested parameters") ||
+        combined.includes("unsupported parameter") ||
+        combined.includes("openrouter:web_search") ||
+        combined.includes("web_search") ||
+        combined.includes("web search")
       );
   }
 
@@ -955,13 +860,25 @@ export class OpenRouterClient {
       .CONFIG?.debug?.hooks);
   }
 
-  #applySamplingParameters(request: ResponseCreateParams): void {
+  #applySamplingParameters(
+    request: ChatCompletionCreateParams,
+    seedOverride: number | undefined,
+  ): void {
     if (this.#supportsTemperature()) {
       request.temperature = this.#config.temperature;
     }
 
     if (this.#supportsTopP()) {
       request.top_p = this.#config.top_p;
+    }
+
+    const seed = sanitizeNumber(seedOverride ?? this.#config.seed);
+    if (
+      typeof seed === "number" &&
+      Number.isInteger(seed) &&
+      this.#supportsModelParameter("seed")
+    ) {
+      request.seed = seed;
     }
   }
 
@@ -971,26 +888,29 @@ export class OpenRouterClient {
     target.provider = provider;
   }
 
-  #buildOpenRouterPlugins(): OpenRouterWebPluginConfig[] | undefined {
+  #buildOpenRouterWebSearchTool(): OpenRouterWebSearchTool | undefined {
     if (!this.#config.enableWebSearch) {
       return undefined;
     }
 
-    return [
-      {
-        id: "web",
+    return {
+      type: "openrouter:web_search",
+      parameters: {
         max_results: this.#config.webSearchMaxResults,
+        max_total_results: this.#config.webSearchMaxResults,
       },
-    ];
+    };
   }
 
-  #applyOpenRouterPlugins(target: Record<string, unknown>): void {
-    const plugins = this.#buildOpenRouterPlugins();
-    if (!plugins || plugins.length === 0) {
+  #applyOpenRouterWebSearchTool(target: Record<string, unknown>): void {
+    const webSearchTool = this.#buildOpenRouterWebSearchTool();
+    if (!webSearchTool) {
       return;
     }
 
-    target.plugins = plugins;
+    const tools = Array.isArray(target.tools) ? [...target.tools] : [];
+    tools.push(webSearchTool);
+    target.tools = tools;
   }
 
   #cloneRequest(request: Record<string, unknown>): Record<string, unknown> {
@@ -1000,18 +920,32 @@ export class OpenRouterClient {
       cloned.provider = { ...request.provider };
     }
 
-    if (Array.isArray(request.plugins)) {
-      cloned.plugins = [...request.plugins];
-    }
-
-    if (isRecord(request.text)) {
-      cloned.text = { ...request.text };
-    }
-
     if (Array.isArray(request.tools)) {
       cloned.tools = [...request.tools];
     }
 
+    return cloned;
+  }
+
+  #hasWebSearchTool(request: Record<string, unknown>): boolean {
+    return Array.isArray(request.tools) &&
+      request.tools.some((tool) => isRecord(tool) && tool.type === "openrouter:web_search");
+  }
+
+  #removeWebSearchTool(request: Record<string, unknown>): Record<string, unknown> {
+    const cloned = this.#cloneRequest(request);
+    if (!Array.isArray(cloned.tools)) {
+      return cloned;
+    }
+
+    const remaining = cloned.tools.filter(
+      (tool) => !isRecord(tool) || tool.type !== "openrouter:web_search",
+    );
+    if (remaining.length > 0) {
+      cloned.tools = remaining;
+    } else {
+      delete cloned.tools;
+    }
     return cloned;
   }
 
@@ -1030,8 +964,8 @@ export class OpenRouterClient {
     }
 
     const normalized: RoutingProfile = {};
-    if (profile.disableWebPlugin) {
-      normalized.disableWebPlugin = true;
+    if (profile.disableWebSearchTool) {
+      normalized.disableWebSearchTool = true;
     }
     if (profile.relaxProviderParameters) {
       normalized.relaxProviderParameters = true;
@@ -1040,7 +974,11 @@ export class OpenRouterClient {
       normalized.minimalParameters = true;
     }
 
-    if (!normalized.disableWebPlugin && !normalized.relaxProviderParameters && !normalized.minimalParameters) {
+    if (
+      !normalized.disableWebSearchTool &&
+      !normalized.relaxProviderParameters &&
+      !normalized.minimalParameters
+    ) {
       this.#routingProfilesByModel.delete(model);
       return;
     }
@@ -1052,13 +990,13 @@ export class OpenRouterClient {
     request: Record<string, unknown>,
     profile: RoutingProfile | undefined,
   ): Record<string, unknown> {
-    const profiled = this.#cloneRequest(request);
+    let profiled = this.#cloneRequest(request);
     if (!profile) {
       return profiled;
     }
 
-    if (profile.disableWebPlugin) {
-      delete profiled.plugins;
+    if (profile.disableWebSearchTool) {
+      profiled = this.#removeWebSearchTool(profiled);
     }
 
     if (profile.relaxProviderParameters) {
@@ -1070,7 +1008,7 @@ export class OpenRouterClient {
     if (profile.minimalParameters) {
       delete profiled.top_p;
       delete profiled.temperature;
-      delete profiled.metadata;
+      delete profiled.seed;
     }
 
     return profiled;
@@ -1082,10 +1020,8 @@ export class OpenRouterClient {
   ): RoutingProfile | null {
     const profile: RoutingProfile = {};
 
-    const basePlugins = Array.isArray(baseRequest.plugins) && baseRequest.plugins.length > 0;
-    const successPlugins = Array.isArray(successfulRequest.plugins) && successfulRequest.plugins.length > 0;
-    if (basePlugins && !successPlugins) {
-      profile.disableWebPlugin = true;
+    if (this.#hasWebSearchTool(baseRequest) && !this.#hasWebSearchTool(successfulRequest)) {
+      profile.disableWebSearchTool = true;
     }
 
     const baseProvider = isRecord(baseRequest.provider) ? baseRequest.provider : null;
@@ -1094,23 +1030,27 @@ export class OpenRouterClient {
       profile.relaxProviderParameters = true;
     }
 
-    const hadOptionalSampling = "top_p" in baseRequest || "temperature" in baseRequest || "metadata" in baseRequest;
+    const hadOptionalSampling = "top_p" in baseRequest || "temperature" in baseRequest || "seed" in baseRequest;
     const keptOptionalSampling = "top_p" in successfulRequest ||
       "temperature" in successfulRequest ||
-      "metadata" in successfulRequest;
+      "seed" in successfulRequest;
     if (hadOptionalSampling && !keptOptionalSampling) {
       profile.minimalParameters = true;
     }
 
-    if (!profile.disableWebPlugin && !profile.relaxProviderParameters && !profile.minimalParameters) {
+    if (
+      !profile.disableWebSearchTool &&
+      !profile.relaxProviderParameters &&
+      !profile.minimalParameters
+    ) {
       return null;
     }
 
     return profile;
   }
 
-  async #createResponseWithRoutingFallback(
-    request: ResponseCreateParams,
+  async #createChatCompletionWithRoutingFallback(
+    request: ChatCompletionCreateParams,
     options?: GenerateWithSchemaOptions,
   ): Promise<unknown> {
     const baseRequest = request as unknown as Record<string, unknown>;
@@ -1133,10 +1073,8 @@ export class OpenRouterClient {
 
     pushAttempt("base", this.#cloneRequest(baseRequest));
 
-    if (Array.isArray(baseRequest.plugins) && baseRequest.plugins.length > 0) {
-      const withoutPlugins = this.#cloneRequest(baseRequest);
-      delete withoutPlugins.plugins;
-      pushAttempt("without-web-plugin", withoutPlugins);
+    if (this.#hasWebSearchTool(baseRequest)) {
+      pushAttempt("without-web-search", this.#removeWebSearchTool(baseRequest));
     }
 
     const providerConfig = isRecord(baseRequest.provider) ? baseRequest.provider : null;
@@ -1147,18 +1085,19 @@ export class OpenRouterClient {
       relaxedProvider.provider = provider;
       pushAttempt("relaxed-provider-parameters", relaxedProvider);
 
-      if (Array.isArray(baseRequest.plugins) && baseRequest.plugins.length > 0) {
-        const relaxedWithoutPlugins = this.#cloneRequest(relaxedProvider);
-        delete relaxedWithoutPlugins.plugins;
-        pushAttempt("relaxed-provider-parameters-without-web-plugin", relaxedWithoutPlugins);
+      if (this.#hasWebSearchTool(baseRequest)) {
+        pushAttempt(
+          "relaxed-provider-parameters-without-web-search",
+          this.#removeWebSearchTool(relaxedProvider),
+        );
       }
     }
 
-    if ("top_p" in baseRequest || "temperature" in baseRequest || "metadata" in baseRequest) {
+    if ("top_p" in baseRequest || "temperature" in baseRequest || "seed" in baseRequest) {
       const minimal = this.#cloneRequest(baseRequest);
       delete minimal.top_p;
       delete minimal.temperature;
-      delete minimal.metadata;
+      delete minimal.seed;
       pushAttempt("minimal-parameters", minimal);
     }
 
@@ -1199,12 +1138,14 @@ export class OpenRouterClient {
           }
         }
 
-        const response = await this.#openai.responses.create(attempt.request as unknown as ResponseCreateParams);
+        const response = await this.#openai.chat.completions.create(
+          attempt.request as unknown as ChatCompletionCreateParams,
+        );
         const learned = this.#deriveRoutingProfileFromSuccess(baseRequest, attempt.request);
         this.#writeRoutingProfile(this.#config.model, learned);
         return response;
       } catch (error) {
-        if (!this.#shouldRetryWithoutPlugins(error)) {
+        if (!this.#shouldRetryRouting(error)) {
           throw error;
         }
         lastRoutingError = error;
@@ -1231,14 +1172,6 @@ export class OpenRouterClient {
 
   #supportsTopP(): boolean {
     return this.#supportsModelParameter("top_p");
-  }
-
-  #createMetadata(seedOverride: number | undefined): Record<string, string> | undefined {
-    const seed = seedOverride ?? this.#config.seed;
-    if (typeof seed !== "number") {
-      return undefined;
-    }
-    return { handy_dandy_seed: String(seed) };
   }
 
   #extractUsage(response: unknown): OpenRouterUsageMetrics | undefined {
@@ -1269,10 +1202,21 @@ export class OpenRouterClient {
       metrics.totalTokens = total;
     }
 
+    if (typeof candidate.cost === "number" && Number.isFinite(candidate.cost)) {
+      metrics.cost = candidate.cost;
+    }
+
+    const isByok = candidate.is_byok ?? candidate.isByok;
+    if (typeof isByok === "boolean") {
+      metrics.isByok = isByok;
+    }
+
     return Object.keys(metrics).length ? metrics : undefined;
   }
 
   #extractJson<T>(response: unknown, schema: JsonSchemaDefinition): T {
+    throwForEmbeddedOpenRouterError(response);
+
     // Structured response format
     if (response && typeof response === "object") {
       const topLevelParsed = (response as { output_parsed?: unknown }).output_parsed;
@@ -1529,6 +1473,16 @@ export class OpenRouterClient {
           `Open OpenRouter Model Manager and choose a compatible image model.`,
       );
     }
+  }
+
+  #imageModelSupportsParameter(model: string, parameter: string): boolean {
+    const catalog = getCachedOpenRouterModelChoiceCatalog();
+    const capabilities = catalog?.capabilitiesById[model];
+    if (!capabilities) {
+      return true;
+    }
+
+    return capabilities.imageSupportedParameters.includes(parameter);
   }
 
   #getCurrentModelCapabilities(): { supportedParameters: string[]; supportsTextGeneration: boolean } | undefined {
