@@ -11,6 +11,7 @@ export default {
   experiments: { outputModule: true },
   output: {
     path: path.resolve("dist"),
+    clean: true,
     filename: `${packageJson.name}.js`,
     library: { type: "module" }
   },

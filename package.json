@@ -1,6 +1,6 @@
 {
   "name": "handy-dandy-conjur",
-  "version": "1.17.10",
+  "version": "1.17.11",
   "type": "module",
   "scripts": {
     "build": "webpack --mode production",
