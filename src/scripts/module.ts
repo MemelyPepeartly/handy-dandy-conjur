@@ -31,6 +31,7 @@ import { ensureValid } from "./validation/ensure-valid";
 import { importAction } from "./mappers/import";
 import { initializeOpenRouterClientFromSettings } from "./openrouter/runtime";
 import { generateMapMarkerBoxText } from "./map-markers/generation";
+import { captureOpenRouterBrowserOAuthCallback } from "./openrouter/oauth";
 
 const LEGACY_MODULE_ID = "handy-dandy" as const;
 
@@ -96,6 +97,8 @@ interface HandyDandyCoreApi {
 }
 
 let setupCompletion = Promise.resolve();
+
+captureOpenRouterBrowserOAuthCallback();
 
 declare global {
   interface Game {

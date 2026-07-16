@@ -14,7 +14,10 @@ Handy Dandy Conjur owns the OpenRouter and AI generation stack.
 
 1. Keep auth, model selection, and runtime behavior in `src/scripts/openrouter/*`.
 2. Preserve user-scoped settings and OpenRouter-first terminology.
-3. Keep browser and desktop OAuth flows working; update callback templates and runtime readers together.
+3. Keep browser and desktop OAuth flows working. Browser OAuth must return to
+   the active Foundry route and be captured during module bootstrap; Foundry
+   serves module HTML assets as plain text, so do not add a standalone HTML
+   callback page. Desktop OAuth continues to use the temporary localhost server.
 
 ### Integration contract
 

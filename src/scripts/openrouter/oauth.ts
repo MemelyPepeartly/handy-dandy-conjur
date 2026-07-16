@@ -6,6 +6,20 @@ const OAUTH_TIMEOUT_MS = 3 * 60 * 1000;
 const OAUTH_POLL_MS = 250;
 const BROWSER_RESULT_STORAGE_KEY = `${CONSTANTS.MODULE_ID}:openrouter-oauth-result`;
 const LEGACY_BROWSER_RESULT_STORAGE_KEY = "handy-dandy:openrouter-oauth-result";
+const BROWSER_PENDING_STATE_STORAGE_KEY =
+  CONSTANTS.MODULE_ID + ":openrouter-oauth-pending-state";
+const BROWSER_CALLBACK_QUERY_PARAM =
+  CONSTANTS.MODULE_ID.replaceAll("-", "_") + "_openrouter_oauth_callback";
+const BROWSER_CALLBACK_MESSAGE_TYPE =
+  CONSTANTS.MODULE_ID + ":openrouter-oauth-callback";
+const BROWSER_CALLBACK_CHANNEL_NAME =
+  CONSTANTS.MODULE_ID + ":openrouter-oauth-channel";
+const OAUTH_RESULT_QUERY_PARAMETERS = [
+  "code",
+  "state",
+  "error",
+  "error_description",
+] as const;
 const DESKTOP_CALLBACK_BIND_HOST = "localhost";
 const DESKTOP_CALLBACK_PUBLIC_HOST = "localhost";
 const DESKTOP_CALLBACK_PRIMARY_PATH = "/";
@@ -35,6 +49,11 @@ interface OpenRouterKeyExchangeResponse {
 
 interface ConnectWithOpenRouterOptions {
   mode: ConnectMode;
+}
+
+interface BrowserOAuthCallbackMessage {
+  type: string;
+  payload: OAuthCallbackPayload;
 }
 
 interface DesktopCallbackServer {
@@ -103,6 +122,140 @@ function normalizeCallbackPayload(payload: unknown): OAuthCallbackPayload | null
   };
 }
 
+function normalizeBrowserCallbackMessage(value: unknown): OAuthCallbackPayload | null {
+  if (!value || typeof value !== "object") {
+    return null;
+  }
+
+  const message = value as Partial<BrowserOAuthCallbackMessage>;
+  if (message.type !== BROWSER_CALLBACK_MESSAGE_TYPE) {
+    return null;
+  }
+
+  return normalizeCallbackPayload(message.payload);
+}
+
+function readPendingBrowserState(): string | null {
+  try {
+    const state = window.localStorage.getItem(BROWSER_PENDING_STATE_STORAGE_KEY)?.trim();
+    return state || null;
+  } catch {
+    return null;
+  }
+}
+
+function writePendingBrowserState(state: string): void {
+  try {
+    window.localStorage.setItem(BROWSER_PENDING_STATE_STORAGE_KEY, state);
+  } catch {
+    // The callback marker remains available when storage is blocked.
+  }
+}
+
+function clearPendingBrowserState(): void {
+  try {
+    window.localStorage.removeItem(BROWSER_PENDING_STATE_STORAGE_KEY);
+  } catch {
+    // no-op
+  }
+}
+
+function writeBrowserPayload(payload: OAuthCallbackPayload): void {
+  try {
+    const encodedPayload = JSON.stringify(payload);
+    window.localStorage.setItem(BROWSER_RESULT_STORAGE_KEY, encodedPayload);
+    window.localStorage.setItem(LEGACY_BROWSER_RESULT_STORAGE_KEY, encodedPayload);
+  } catch {
+    // BroadcastChannel or postMessage may still deliver the result.
+  }
+}
+
+function publishBrowserPayload(payload: OAuthCallbackPayload): void {
+  writeBrowserPayload(payload);
+
+  const message: BrowserOAuthCallbackMessage = {
+    type: BROWSER_CALLBACK_MESSAGE_TYPE,
+    payload,
+  };
+
+  if (typeof BroadcastChannel === "function") {
+    try {
+      const channel = new BroadcastChannel(BROWSER_CALLBACK_CHANNEL_NAME);
+      channel.postMessage(message);
+      window.setTimeout(() => channel.close(), 50);
+    } catch {
+      // localStorage remains the primary handoff.
+    }
+  }
+
+  try {
+    if (window.opener && window.opener !== window) {
+      window.opener.postMessage(message, window.location.origin);
+    }
+  } catch {
+    // The auth tab normally uses noopener; this is only a compatibility path.
+  }
+}
+
+function callbackPayloadFromUrl(url: URL): OAuthCallbackPayload {
+  return {
+    code: url.searchParams.get("code") ?? undefined,
+    state: url.searchParams.get("state") ?? undefined,
+    error: url.searchParams.get("error") ?? undefined,
+    errorDescription: url.searchParams.get("error_description") ?? undefined,
+  };
+}
+
+export function captureOpenRouterBrowserOAuthCallback(): boolean {
+  let callbackUrl: URL;
+  try {
+    callbackUrl = new URL(window.location.href);
+  } catch {
+    return false;
+  }
+
+  const returnedState = callbackUrl.searchParams.get("state");
+  const pendingState = readPendingBrowserState();
+  const hasCallbackMarker =
+    callbackUrl.searchParams.get(BROWSER_CALLBACK_QUERY_PARAM) === "1";
+  const matchesPendingState =
+    Boolean(returnedState) && returnedState === pendingState;
+
+  if (!hasCallbackMarker && !matchesPendingState) {
+    return false;
+  }
+
+  const payload = callbackPayloadFromUrl(callbackUrl);
+  if (!payload.code && !payload.error) {
+    return false;
+  }
+
+  publishBrowserPayload(payload);
+
+  callbackUrl.searchParams.delete(BROWSER_CALLBACK_QUERY_PARAM);
+  for (const parameter of OAUTH_RESULT_QUERY_PARAMETERS) {
+    callbackUrl.searchParams.delete(parameter);
+  }
+
+  try {
+    const cleanLocation =
+      callbackUrl.pathname + callbackUrl.search + callbackUrl.hash;
+    window.history.replaceState(window.history.state, document.title, cleanLocation);
+  } catch {
+    // The callback has already been handed off even if URL cleanup is blocked.
+  }
+
+  window.setTimeout(() => {
+    try {
+      window.close();
+    } catch {
+      // no-op
+    }
+  }, 150);
+
+  return true;
+}
+
 function readBrowserPayload(): OAuthCallbackPayload | null {
   try {
     const raw =
@@ -146,10 +299,14 @@ function extractAuthorizationCode(payload: OAuthCallbackPayload, expectedState: 
 }
 
 function buildBrowserCallbackUrl(): string {
-  return new URL(
-    `modules/${CONSTANTS.MODULE_ID}/templates/openrouter-oauth-callback.html`,
-    window.location.href,
-  ).toString();
+  const callbackUrl = new URL(window.location.href);
+  callbackUrl.hash = "";
+  callbackUrl.searchParams.delete(BROWSER_CALLBACK_QUERY_PARAM);
+  for (const parameter of OAUTH_RESULT_QUERY_PARAMETERS) {
+    callbackUrl.searchParams.delete(parameter);
+  }
+  callbackUrl.searchParams.set(BROWSER_CALLBACK_QUERY_PARAM, "1");
+  return callbackUrl.toString();
 }
 
 function isValidOpenRouterOAuthUrl(url: URL): boolean {
@@ -471,9 +628,15 @@ async function waitForBrowserPayload(expectedState: string, popup: Window | null
     let timeoutId = 0;
     let closeCheckId = 0;
     let pollId = 0;
+    let callbackChannel: BroadcastChannel | null = null;
 
     const cleanup = () => {
       window.removeEventListener("storage", onStorage);
+      window.removeEventListener("message", onWindowMessage);
+      if (callbackChannel) {
+        callbackChannel.removeEventListener("message", onBroadcastMessage);
+        callbackChannel.close();
+      }
       window.clearTimeout(timeoutId);
       window.clearInterval(closeCheckId);
       window.clearInterval(pollId);
@@ -504,7 +667,7 @@ async function waitForBrowserPayload(expectedState: string, popup: Window | null
       if (!payload) {
         return false;
       }
-      if (typeof payload.state === "string" && payload.state !== expectedState) {
+      if (payload.state !== expectedState) {
         return false;
       }
       clearBrowserPayload();
@@ -526,6 +689,33 @@ async function waitForBrowserPayload(expectedState: string, popup: Window | null
       }
     };
 
+    const consumeMessage = (value: unknown): void => {
+      consumePayload(normalizeBrowserCallbackMessage(value));
+    };
+
+    const onWindowMessage = (event: MessageEvent<unknown>): void => {
+      if (event.origin !== window.location.origin) {
+        return;
+      }
+      if (popup && event.source !== popup) {
+        return;
+      }
+      consumeMessage(event.data);
+    };
+
+    const onBroadcastMessage = (event: MessageEvent<unknown>): void => {
+      consumeMessage(event.data);
+    };
+
+    if (typeof BroadcastChannel === "function") {
+      try {
+        callbackChannel = new BroadcastChannel(BROWSER_CALLBACK_CHANNEL_NAME);
+        callbackChannel.addEventListener("message", onBroadcastMessage);
+      } catch {
+        callbackChannel = null;
+      }
+    }
+
     timeoutId = window.setTimeout(() => {
       fail(new Error("OpenRouter login timed out. Please try again."));
     }, OAUTH_TIMEOUT_MS);
@@ -544,6 +734,7 @@ async function waitForBrowserPayload(expectedState: string, popup: Window | null
     }, OAUTH_POLL_MS);
 
     window.addEventListener("storage", onStorage);
+    window.addEventListener("message", onWindowMessage);
     consumePayload(readBrowserPayload());
   });
 }
@@ -582,10 +773,15 @@ async function runBrowserFlow(): Promise<string> {
   assertBrowserOAuthUrlCompatibility(callbackUrl);
   const request = await createAuthorizationRequest(callbackUrl);
   clearBrowserPayload();
-  const popup = openAuthTab(request.authUrl);
-  const payload = await waitForBrowserPayload(request.state, popup);
-  const code = extractAuthorizationCode(payload, request.state);
-  return await exchangeAuthorizationCode(code, request.codeVerifier);
+  writePendingBrowserState(request.state);
+  try {
+    const popup = openAuthTab(request.authUrl);
+    const payload = await waitForBrowserPayload(request.state, popup);
+    const code = extractAuthorizationCode(payload, request.state);
+    return await exchangeAuthorizationCode(code, request.codeVerifier);
+  } finally {
+    clearPendingBrowserState();
+  }
 }
 
 async function runDesktopFlow(): Promise<string> {

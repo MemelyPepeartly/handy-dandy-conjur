@@ -23,7 +23,8 @@ and image-generation workflows.
 
 - Authentication is user-scoped. Manual API keys remain supported, while OAuth
   uses S256 PKCE. Foundry desktop uses a temporary localhost callback port;
-  browser OAuth requires an HTTPS or localhost callback.
+  browser OAuth returns through the active HTTPS or localhost Foundry route
+  so it does not depend on executable module HTML assets.
 - Structured PF2E data uses the stable Chat Completions API with strict
   `json_schema` output and a function-tool fallback for schemas that need it.
 - Provider routing requests parameter-compatible endpoints first, then retains
